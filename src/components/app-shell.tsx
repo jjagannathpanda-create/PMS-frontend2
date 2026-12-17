@@ -36,7 +36,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/pos", label: "POS Billing", icon: ShoppingCart },
   { href: "/invoices", label: "Invoices", icon: Receipt },
-  { href: "/inventory", label: "Inventory", icon: Package },
+  { href: "/inventory", label: "Item Master", icon: Package },
   { href: "/indent", label: "Indent", icon: Warehouse },
   { href: "/vendors", label: "Vendors", icon: Building2, adminOnly: true },
   { href: "/requisitions", label: "PR Requests", icon: ClipboardList },

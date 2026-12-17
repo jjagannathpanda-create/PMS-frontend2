@@ -42,6 +42,26 @@ import { Modal } from "@/components/ui/modal";
 type TabKey = "catalog" | "alerts" | "imports";
 type StoreFilter = "all" | "PHARMACY" | "WAREHOUSE";
 
+const STANDARD_UOM_OPTIONS = [
+  "Strip",
+  "Box",
+  "Tablet",
+  "Capsule",
+  "Pen",
+  "Bottle",
+  "Vial",
+  "Ampoule",
+  "Tube",
+  "Sachet",
+  "Syrup",
+  "Drop",
+  "Inhaler",
+  "ml",
+  "g",
+  "mg",
+  "Unit",
+];
+
 export function InventoryView({ user }: { user: User }) {
   const isAdmin = user.role === "admin";
   const [tab, setTab] = React.useState<TabKey>("catalog");
@@ -76,6 +96,7 @@ export function InventoryView({ user }: { user: User }) {
 
   const [itemModalOpen, setItemModalOpen] = React.useState(false);
   const [editingItem, setEditingItem] = React.useState<ItemSummary | null>(null);
+  const [customUomMode, setCustomUomMode] = React.useState(false);
   const [itemForm, setItemForm] = React.useState({
     sku: "",
     name: "",
@@ -250,6 +271,7 @@ export function InventoryView({ user }: { user: User }) {
 
   function openCreateItemModal() {
     setEditingItem(null);
+    setCustomUomMode(false);
     setItemFormError(null);
     setItemForm({
       sku: "",
@@ -268,6 +290,7 @@ export function InventoryView({ user }: { user: User }) {
 
   function openEditItemModal(item: ItemSummary) {
     setEditingItem(item);
+    setCustomUomMode(!STANDARD_UOM_OPTIONS.includes(item.unit));
     setItemFormError(null);
     setItemForm({
       sku: item.sku,
@@ -393,7 +416,7 @@ export function InventoryView({ user }: { user: User }) {
   return (
     <AppShell
       user={user}
-      title="Inventory & Stock"
+      title="Item Master"
       description="Search medicines, inspect FEFO batches, and manage Excel stock imports"
       actions={
         <div className="flex items-center gap-2">
@@ -517,7 +540,7 @@ export function InventoryView({ user }: { user: User }) {
                 <tr className="border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                   <th className="px-5 py-3">SKU</th>
                   <th className="px-5 py-3">Medicine</th>
-                  <th className="px-5 py-3">Unit</th>
+                  <th className="px-5 py-3">UOM</th>
                   <th className="px-5 py-3 text-right">Sale Price</th>
                   <th className="px-5 py-3 text-right">Tax %</th>
                   <th className="px-5 py-3 text-right">Stock</th>
@@ -551,7 +574,11 @@ export function InventoryView({ user }: { user: User }) {
                         </p>
                       )}
                     </td>
-                    <td className="px-5 py-3 text-slate-600">{item.unit}</td>
+                    <td className="px-5 py-3 whitespace-nowrap">
+                      <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-700">
+                        {item.unit}
+                      </span>
+                    </td>
                     <td className="px-5 py-3 text-right font-medium text-slate-900">
                       {formatCurrency(item.sale_price)}
                     </td>
@@ -774,8 +801,8 @@ export function InventoryView({ user }: { user: User }) {
               </CardHeader>
               <CardContent className="space-y-3">
                 <p className="text-xs text-slate-500">
-                  Bulk insert or update medicines by SKU (`sku`, `name`, `mrp`,
-                  `sale_price`, `tax_percent`, `reorder_level`).
+                  Bulk insert or update medicines by SKU (`sku`, `name`, `unit`
+                  / UOM, `mrp`, `sale_price`, `tax_percent`, `reorder_level`).
                 </p>
                 <Input
                   type="file"
@@ -993,7 +1020,7 @@ export function InventoryView({ user }: { user: User }) {
                         </td>
                         <td className="px-3 py-2">{formatDate(b.expiry_date)}</td>
                         <td className="px-3 py-2 text-right font-semibold">
-                          {b.quantity}
+                          {b.quantity} {selectedItem.unit}
                         </td>
                         <td className="px-3 py-2 text-right">
                           {formatCurrency(b.purchase_price)}
@@ -1185,13 +1212,54 @@ export function InventoryView({ user }: { user: User }) {
               />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600">Unit *</label>
-              <Input
-                value={itemForm.unit}
-                onChange={(e) => setItemForm((p) => ({ ...p, unit: e.target.value }))}
-                placeholder="Strip / Bottle / Box"
-                required
-              />
+              <label className="text-xs font-medium text-slate-600">
+                UOM (Unit of Measure) *
+              </label>
+              {!customUomMode ? (
+                <select
+                  className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm"
+                  value={itemForm.unit}
+                  onChange={(e) => {
+                    if (e.target.value === "__custom__") {
+                      setCustomUomMode(true);
+                      setItemForm((p) => ({ ...p, unit: "" }));
+                    } else {
+                      setItemForm((p) => ({ ...p, unit: e.target.value }));
+                    }
+                  }}
+                  required
+                >
+                  {STANDARD_UOM_OPTIONS.map((uom) => (
+                    <option key={uom} value={uom}>
+                      {uom}
+                    </option>
+                  ))}
+                  <option value="__custom__">Other (Custom UOM)...</option>
+                </select>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={itemForm.unit}
+                    onChange={(e) => setItemForm((p) => ({ ...p, unit: e.target.value }))}
+                    placeholder="Enter custom UOM (e.g. Kit, Pack)"
+                    required
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setCustomUomMode(false);
+                      setItemForm((p) => ({
+                        ...p,
+                        unit: STANDARD_UOM_OPTIONS.includes(p.unit) ? p.unit : "Strip",
+                      }));
+                    }}
+                  >
+                    List
+                  </Button>
+                </div>
+              )}
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-slate-600">MRP (₹) *</label>

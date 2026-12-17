@@ -608,7 +608,7 @@ export function RequisitionsView({ user }: { user: User }) {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editing ? `Edit PR: ${editing.pr_number}` : "New PR Request"}
-        maxWidthClass="max-w-2xl"
+        maxWidthClass="max-w-3xl"
       >
         <form onSubmit={handleSave} className="space-y-4">
           {formError && (
@@ -661,68 +661,81 @@ export function RequisitionsView({ user }: { user: User }) {
                 Add Line
               </Button>
             </div>
-            {lines.map((line, idx) => (
-              <div key={idx} className="grid gap-2 sm:grid-cols-12 items-center">
-                <select
-                  className="sm:col-span-6 h-10 rounded-md border border-slate-300 bg-white px-3 text-sm"
-                  value={line.item_id}
-                  onChange={(e) =>
-                    setLines((prev) =>
-                      prev.map((l, i) =>
-                        i === idx ? { ...l, item_id: e.target.value } : l
+            <div className="hidden sm:grid sm:grid-cols-12 gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500 px-0.5">
+              <span className="sm:col-span-5">Medicine</span>
+              <span className="sm:col-span-3">Demand Qty (UOM)</span>
+              <span className="sm:col-span-3">Line Note</span>
+              <span className="sm:col-span-1" />
+            </div>
+            {lines.map((line, idx) => {
+              const selected = items.find((i) => String(i.id) === line.item_id);
+              return (
+                <div key={idx} className="grid gap-2 sm:grid-cols-12 items-center">
+                  <select
+                    className="sm:col-span-5 h-10 rounded-md border border-slate-300 bg-white px-3 text-sm"
+                    value={line.item_id}
+                    onChange={(e) =>
+                      setLines((prev) =>
+                        prev.map((l, i) =>
+                          i === idx ? { ...l, item_id: e.target.value } : l
+                        )
                       )
-                    )
-                  }
-                  required
-                >
-                  <option value="">Select medicine...</option>
-                  {items.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name} ({item.sku}) • Stock: {item.total_stock}
-                    </option>
-                  ))}
-                </select>
-                <Input
-                  type="number"
-                  min="1"
-                  className="sm:col-span-2"
-                  value={line.requested_qty}
-                  onChange={(e) =>
-                    setLines((prev) =>
-                      prev.map((l, i) =>
-                        i === idx ? { ...l, requested_qty: e.target.value } : l
+                    }
+                    required
+                  >
+                    <option value="">Select medicine...</option>
+                    {items.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name} ({item.sku}) • {item.unit} • Stock: {item.total_stock}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="sm:col-span-3 flex items-center gap-1.5">
+                    <Input
+                      type="number"
+                      min="1"
+                      value={line.requested_qty}
+                      onChange={(e) =>
+                        setLines((prev) =>
+                          prev.map((l, i) =>
+                            i === idx ? { ...l, requested_qty: e.target.value } : l
+                          )
+                        )
+                      }
+                      placeholder="Qty"
+                      required
+                    />
+                    <span className="text-xs font-medium text-slate-500 whitespace-nowrap">
+                      {selected?.unit ?? "Unit"}
+                    </span>
+                  </div>
+                  <Input
+                    className="sm:col-span-3"
+                    value={line.notes}
+                    onChange={(e) =>
+                      setLines((prev) =>
+                        prev.map((l, i) =>
+                          i === idx ? { ...l, notes: e.target.value } : l
+                        )
                       )
-                    )
-                  }
-                  placeholder="Qty"
-                  required
-                />
-                <Input
-                  className="sm:col-span-3"
-                  value={line.notes}
-                  onChange={(e) =>
-                    setLines((prev) =>
-                      prev.map((l, i) =>
-                        i === idx ? { ...l, notes: e.target.value } : l
-                      )
-                    )
-                  }
-                  placeholder="Line note"
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="sm:col-span-1 text-red-600"
-                  disabled={lines.length === 1}
-                  onClick={() =>
-                    setLines((prev) => prev.filter((_, i) => i !== idx))
-                  }
-                >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              </div>
-            ))}
+                    }
+                    placeholder="Line note"
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="sm:col-span-1 text-red-600"
+                    disabled={lines.length === 1}
+                    onClick={() =>
+                      setLines((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
+              );
+            })}
           </div>
 
           <div className="flex justify-end gap-2">

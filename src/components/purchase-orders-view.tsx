@@ -821,77 +821,92 @@ export function PurchaseOrdersView({
                   Add Item
                 </Button>
               </div>
-              {lines.map((line, idx) => (
-                <div
-                  key={idx}
-                  className="grid gap-2 sm:grid-cols-12 items-center"
-                >
-                  <select
-                    className="sm:col-span-6 h-10 rounded-md border border-slate-300 bg-white px-3 text-sm"
-                    value={line.item_id}
-                    onChange={(e) =>
-                      setLines((prev) =>
-                        prev.map((l, i) =>
-                          i === idx ? { ...l, item_id: e.target.value } : l
-                        )
-                      )
-                    }
-                    required
+              <div className="hidden sm:grid sm:grid-cols-12 gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500 px-0.5">
+                <span className="sm:col-span-5">Medicine</span>
+                <span className="sm:col-span-3">Order Qty (UOM)</span>
+                <span className="sm:col-span-3">Est. Price / Unit (₹)</span>
+                <span className="sm:col-span-1" />
+              </div>
+              {lines.map((line, idx) => {
+                const selected = items.find((i) => String(i.id) === line.item_id);
+                return (
+                  <div
+                    key={idx}
+                    className="grid gap-2 sm:grid-cols-12 items-center"
                   >
-                    <option value="">Select medicine...</option>
-                    {items.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name} ({item.sku})
-                      </option>
-                    ))}
-                  </select>
-                  <Input
-                    type="number"
-                    min="1"
-                    className="sm:col-span-2"
-                    value={line.ordered_qty}
-                    onChange={(e) =>
-                      setLines((prev) =>
-                        prev.map((l, i) =>
-                          i === idx ? { ...l, ordered_qty: e.target.value } : l
+                    <select
+                      className="sm:col-span-5 h-10 rounded-md border border-slate-300 bg-white px-3 text-sm"
+                      value={line.item_id}
+                      onChange={(e) =>
+                        setLines((prev) =>
+                          prev.map((l, i) =>
+                            i === idx ? { ...l, item_id: e.target.value } : l
+                          )
                         )
-                      )
-                    }
-                    placeholder="Qty"
-                    required
-                  />
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    className="sm:col-span-3"
-                    value={line.expected_unit_cost}
-                    onChange={(e) =>
-                      setLines((prev) =>
-                        prev.map((l, i) =>
-                          i === idx
-                            ? { ...l, expected_unit_cost: e.target.value }
-                            : l
-                        )
-                      )
-                    }
-                    placeholder="Est. Cost (₹)"
-                    required
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="sm:col-span-1 text-red-600"
-                    disabled={lines.length === 1}
-                    onClick={() =>
-                      setLines((prev) => prev.filter((_, i) => i !== idx))
-                    }
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </div>
-              ))}
+                      }
+                      required
+                    >
+                      <option value="">Select medicine...</option>
+                      {items.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name} ({item.sku}) • {item.unit}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="sm:col-span-3 flex items-center gap-1.5">
+                      <Input
+                        type="number"
+                        min="1"
+                        value={line.ordered_qty}
+                        onChange={(e) =>
+                          setLines((prev) =>
+                            prev.map((l, i) =>
+                              i === idx ? { ...l, ordered_qty: e.target.value } : l
+                            )
+                          )
+                        }
+                        placeholder="Qty"
+                        required
+                      />
+                      <span className="text-xs font-medium text-slate-500 whitespace-nowrap">
+                        {selected?.unit ?? "Unit"}
+                      </span>
+                    </div>
+                    <div className="sm:col-span-3 flex items-center gap-1.5">
+                      <span className="text-xs font-semibold text-slate-500">₹</span>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={line.expected_unit_cost}
+                        onChange={(e) =>
+                          setLines((prev) =>
+                            prev.map((l, i) =>
+                              i === idx
+                                ? { ...l, expected_unit_cost: e.target.value }
+                                : l
+                            )
+                          )
+                        }
+                        placeholder="Price (₹)"
+                        required
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="sm:col-span-1 text-red-600"
+                      disabled={lines.length === 1}
+                      onClick={() =>
+                        setLines((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
+                );
+              })}
             </div>
           )}
 

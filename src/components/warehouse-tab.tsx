@@ -57,6 +57,7 @@ export function WarehouseTab({
   onChanged?: () => void;
 }) {
   const isAdmin = user.role === "admin";
+  const isPharmacist = user.role === "pharmacist";
   const [stores, setStores] = React.useState<StoreInfo[]>([]);
   const [transfers, setTransfers] = React.useState<StockTransfer[]>([]);
   const [warehouseBatches, setWarehouseBatches] = React.useState<WarehouseBatch[]>([]);
@@ -84,6 +85,7 @@ export function WarehouseTab({
   const [transferOpen, setTransferOpen] = React.useState(false);
   const [transferMode, setTransferMode] = React.useState<"request" | "direct_send">("request");
   const [transferNotes, setTransferNotes] = React.useState("");
+  const [transferItemSearch, setTransferItemSearch] = React.useState("");
   const [transferLines, setTransferLines] = React.useState<
     Array<{ item_id: string; quantity: string; notes: string }>
   >([]);
@@ -138,6 +140,17 @@ export function WarehouseTab({
 
   const warehouseStore = stores.find((s) => s.code === "WAREHOUSE");
   const pharmacyStore = stores.find((s) => s.code === "PHARMACY");
+
+  const filteredCatalogForTransfer = React.useMemo(() => {
+    const q = transferItemSearch.trim().toLowerCase();
+    if (!q) return catalogItems;
+    return catalogItems.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.sku.toLowerCase().includes(q) ||
+        (item.generic_name ?? "").toLowerCase().includes(q)
+    );
+  }, [catalogItems, transferItemSearch]);
 
   const whStockByItemId = React.useMemo(() => {
     const map: Record<number, number> = {};
@@ -231,28 +244,42 @@ export function WarehouseTab({
       await loadData();
       onChanged?.();
     } catch (err) {
-      setStockError(err instanceof Error ? err.message : "Failed to add stock to Warehouse");
+      setStockError(err instanceof Error ? err.message : "Failed to add stock to Indent");
     } finally {
       setStockSaving(false);
     }
   }
 
   function openTransferModal(mode: "request" | "direct_send") {
-    const defaultItem =
-      mode === "direct_send"
-        ? warehouseItems.find((i) => i.total_stock > 0) || catalogItems[0]
-        : catalogItems[0];
     setTransferMode(mode);
     setTransferNotes("");
+    setTransferItemSearch("");
     setTransferLines([
       {
-        item_id: defaultItem ? String(defaultItem.id) : "",
+        item_id: "",
         quantity: "10",
         notes: "",
       },
     ]);
     setTransferError(null);
     setTransferOpen(true);
+  }
+
+  function addSearchedMedicineToTransfer(item: ItemSummary) {
+    const itemIdStr = String(item.id);
+    setTransferLines((prev) => {
+      if (prev.some((l) => l.item_id === itemIdStr)) {
+        return prev;
+      }
+      const emptyIdx = prev.findIndex((l) => !l.item_id);
+      if (emptyIdx !== -1) {
+        return prev.map((l, idx) =>
+          idx === emptyIdx ? { ...l, item_id: itemIdStr } : l
+        );
+      }
+      return [...prev, { item_id: itemIdStr, quantity: "10", notes: "" }];
+    });
+    setTransferItemSearch("");
   }
 
   async function handleCreateTransfer(e: React.FormEvent) {
@@ -406,6 +433,48 @@ export function WarehouseTab({
     } finally {
       setActionBusy(false);
     }
+  }
+
+  function getConfiguredDispatchQty(itemId: number): number {
+    const mode = dispatchBatchMode[itemId] ?? "fefo";
+    if (mode === "manual") {
+      const availBatches = validWarehouseBatchesByItem[itemId] ?? [];
+      const picksMap = dispatchBatchPicks[itemId] ?? {};
+      return availBatches.reduce((sum, b) => {
+        const n = Number(picksMap[b.id] ?? 0);
+        return sum + (Number.isInteger(n) && n > 0 ? n : 0);
+      }, 0);
+    }
+    const rawQty = Number(dispatchQtys[itemId] ?? 0);
+    return Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 0;
+  }
+
+  function getPreviewExpiryDates(itemId: number, qty: number): string[] {
+    const availBatches = validWarehouseBatchesByItem[itemId] ?? [];
+    if (availBatches.length === 0 || qty <= 0) return [];
+    const mode = dispatchBatchMode[itemId] ?? "fefo";
+    const dates: string[] = [];
+
+    if (mode === "manual") {
+      const picksMap = dispatchBatchPicks[itemId] ?? {};
+      for (const b of availBatches) {
+        const picked = Number(picksMap[b.id] ?? 0);
+        if (Number.isInteger(picked) && picked > 0 && !dates.includes(b.expiry_date)) {
+          dates.push(b.expiry_date);
+        }
+      }
+      return dates;
+    }
+
+    let remaining = qty;
+    for (const b of availBatches) {
+      if (remaining <= 0) break;
+      if (!dates.includes(b.expiry_date)) {
+        dates.push(b.expiry_date);
+      }
+      remaining -= b.quantity;
+    }
+    return dates;
   }
 
   async function handleReceive() {
@@ -957,7 +1026,7 @@ export function WarehouseTab({
                   setTransferLines((prev) => [
                     ...prev,
                     {
-                      item_id: catalogItems[0] ? String(catalogItems[0].id) : "",
+                      item_id: "",
                       quantity: "10",
                       notes: "",
                     },
@@ -969,9 +1038,98 @@ export function WarehouseTab({
               </Button>
             </div>
 
+            <div className="space-y-1.5">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <Input
+                  value={transferItemSearch}
+                  onChange={(e) => setTransferItemSearch(e.target.value)}
+                  placeholder="Search medicine by name, SKU, or generic..."
+                  className="pl-9 pr-16"
+                />
+                {transferItemSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setTransferItemSearch("")}
+                    className="absolute right-2.5 top-2 text-xs font-medium text-slate-500 hover:text-slate-800"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              {transferItemSearch.trim() !== "" && (
+                <div className="max-h-44 overflow-y-auto rounded-md border border-slate-200 bg-slate-50 divide-y divide-slate-200">
+                  {filteredCatalogForTransfer.length === 0 ? (
+                    <p className="px-3 py-2 text-xs text-slate-500">
+                      No medicines match &ldquo;{transferItemSearch.trim()}&rdquo;.
+                    </p>
+                  ) : (
+                    filteredCatalogForTransfer.slice(0, 12).map((item) => {
+                      const alreadyAdded = transferLines.some(
+                        (l) => l.item_id === String(item.id)
+                      );
+                      const stockCount = whStockByItemId[item.id] ?? 0;
+                      const blockedForDirectSend =
+                        transferMode === "direct_send" && stockCount <= 0;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          disabled={blockedForDirectSend}
+                          onClick={() => addSearchedMedicineToTransfer(item)}
+                          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-white disabled:opacity-45 disabled:cursor-not-allowed"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-medium text-slate-900 truncate">
+                              {item.name}{" "}
+                              <span className="font-mono text-slate-500">
+                                ({item.sku})
+                              </span>
+                            </p>
+                            {item.generic_name && (
+                              <p className="text-[11px] text-slate-500 truncate">
+                                {item.generic_name}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-medium text-slate-700">
+                              {item.unit}
+                            </span>
+                            <span
+                              className={
+                                stockCount > 0
+                                  ? "font-semibold text-emerald-700"
+                                  : "text-slate-400"
+                              }
+                            >
+                              Indent: {stockCount}
+                            </span>
+                            <span
+                              className={`font-semibold ${
+                                alreadyAdded ? "text-emerald-700" : "text-blue-700"
+                              }`}
+                            >
+                              {alreadyAdded ? "Added" : "+ Add"}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+
             {transferLines.map((line, idx) => {
               const selected = catalogItems.find((i) => String(i.id) === line.item_id);
               const whQty = selected ? whStockByItemId[selected.id] ?? 0 : 0;
+              const dropdownItems =
+                selected &&
+                !filteredCatalogForTransfer.some((item) => item.id === selected.id)
+                  ? [selected, ...filteredCatalogForTransfer]
+                  : filteredCatalogForTransfer;
               return (
                 <div key={idx} className="grid gap-2 sm:grid-cols-12 items-center">
                   <select
@@ -987,7 +1145,7 @@ export function WarehouseTab({
                     required
                   >
                     <option value="">Select medicine...</option>
-                    {catalogItems.map((item) => (
+                    {dropdownItems.map((item) => (
                       <option key={item.id} value={item.id}>
                         {item.name} ({item.sku}) • Indent: {whStockByItemId[item.id] ?? 0}{" "}
                         {item.unit}
@@ -1130,6 +1288,7 @@ export function WarehouseTab({
                 <thead>
                   <tr className="border-b bg-slate-50 text-left text-xs font-semibold uppercase text-slate-500">
                     <th className="px-3 py-2">Medicine</th>
+                    <th className="px-3 py-2">UOM</th>
                     <th className="px-3 py-2">Batch</th>
                     <th className="px-3 py-2">Expiry</th>
                     <th className="px-3 py-2 text-right">Req</th>
@@ -1149,19 +1308,26 @@ export function WarehouseTab({
                     const availBatches = validWarehouseBatchesByItem[line.item_id] ?? [];
                     const mode = dispatchBatchMode[line.item_id] ?? "fefo";
                     const picksMap = dispatchBatchPicks[line.item_id] ?? {};
-                    const manualTotal = availBatches.reduce((sum, b) => {
-                      const n = Number(picksMap[b.id] ?? 0);
-                      return sum + (Number.isInteger(n) && n > 0 ? n : 0);
-                    }, 0);
+                    const manualTotal =
+                      mode === "manual"
+                        ? getConfiguredDispatchQty(line.item_id)
+                        : 0;
+                    const configuredDispatchQty = getConfiguredDispatchQty(line.item_id);
+                    const overRequestedBy =
+                      canConfigureDispatch && configuredDispatchQty > line.requested_qty
+                        ? configuredDispatchQty - line.requested_qty
+                        : 0;
 
                     const liveRecv = Number(receiveQtys[line.id] ?? line.dispatched_qty);
                     const liveShortage =
                       viewing.status === "in_transit"
-                        ? Math.max(
-                            0,
-                            line.dispatched_qty -
-                              (Number.isFinite(liveRecv) && liveRecv >= 0 ? liveRecv : 0)
-                          )
+                        ? isPharmacist
+                          ? Math.max(
+                              0,
+                              line.dispatched_qty -
+                                (Number.isFinite(liveRecv) && liveRecv >= 0 ? liveRecv : 0)
+                            )
+                          : 0
                         : line.shortage_qty;
 
                     return (
@@ -1170,7 +1336,7 @@ export function WarehouseTab({
                           <td className="px-3 py-2">
                             <p className="font-medium text-slate-900">{line.item_name}</p>
                             <p className="font-mono text-xs text-slate-500">
-                              {line.sku} • {line.unit}
+                              {line.sku}
                               {canConfigureDispatch && (
                                 <span
                                   className={
@@ -1183,6 +1349,11 @@ export function WarehouseTab({
                                 </span>
                               )}
                             </p>
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-700">
+                              {line.unit}
+                            </span>
                           </td>
                           <td className="px-3 py-2 font-mono text-xs">
                             {canConfigureDispatch ? (
@@ -1229,49 +1400,93 @@ export function WarehouseTab({
                             )}
                           </td>
                           <td className="px-3 py-2 text-xs">
-                            {line.expiry_date ? formatDate(line.expiry_date) : "—"}
+                            {line.expiry_date ? (
+                              formatDate(line.expiry_date)
+                            ) : viewing.status === "requested" ? (
+                              (() => {
+                                const previewQty = canConfigureDispatch
+                                  ? configuredDispatchQty
+                                  : line.requested_qty;
+                                const previewDates = getPreviewExpiryDates(
+                                  line.item_id,
+                                  previewQty
+                                );
+                                if (previewDates.length === 0) return "—";
+                                return (
+                                  <div>
+                                    {previewDates.map((d) => (
+                                      <p key={d} className="text-slate-700 whitespace-nowrap">
+                                        {formatDate(d)}
+                                      </p>
+                                    ))}
+                                    <p className="text-[10px] text-slate-400">
+                                      {mode === "manual" ? "Picked batch" : "FEFO preview"}
+                                    </p>
+                                  </div>
+                                );
+                              })()
+                            ) : (
+                              "—"
+                            )}
                           </td>
                           <td className="px-3 py-2 text-right">{line.requested_qty}</td>
                           <td className="px-3 py-2 text-right font-medium text-blue-700">
                             {canConfigureDispatch ? (
-                              mode === "manual" ? (
-                                <span className="inline-block font-semibold text-blue-700">
-                                  {manualTotal}
-                                </span>
-                              ) : (
-                                <Input
-                                  type="number"
-                                  min="0"
-                                  max={availTotal}
-                                  value={dispatchQtys[line.item_id] ?? "0"}
-                                  onChange={(e) =>
-                                    setDispatchQtys((prev) => ({
-                                      ...prev,
-                                      [line.item_id]: e.target.value,
-                                    }))
-                                  }
-                                  className="ml-auto h-8 w-20 text-right"
-                                />
-                              )
+                              <div className="flex flex-col items-end gap-1">
+                                {mode === "manual" ? (
+                                  <span
+                                    className={`inline-block font-semibold ${
+                                      overRequestedBy > 0 ? "text-amber-700" : "text-blue-700"
+                                    }`}
+                                  >
+                                    {manualTotal}
+                                  </span>
+                                ) : (
+                                  <Input
+                                    type="number"
+                                    min="0"
+                                    max={availTotal}
+                                    value={dispatchQtys[line.item_id] ?? "0"}
+                                    onChange={(e) =>
+                                      setDispatchQtys((prev) => ({
+                                        ...prev,
+                                        [line.item_id]: e.target.value,
+                                      }))
+                                    }
+                                    className={`ml-auto h-8 w-20 text-right ${
+                                      overRequestedBy > 0 ? "border-amber-400 bg-amber-50/40" : ""
+                                    }`}
+                                  />
+                                )}
+                                {overRequestedBy > 0 && (
+                                  <span className="text-[11px] font-semibold text-amber-700 whitespace-nowrap">
+                                    +{overRequestedBy} over req
+                                  </span>
+                                )}
+                              </div>
                             ) : (
                               line.dispatched_qty
                             )}
                           </td>
                           <td className="px-3 py-2 text-right">
                             {viewing.status === "in_transit" ? (
-                              <Input
-                                type="number"
-                                min="0"
-                                max={line.dispatched_qty}
-                                value={receiveQtys[line.id] ?? String(line.dispatched_qty)}
-                                onChange={(e) =>
-                                  setReceiveQtys((prev) => ({
-                                    ...prev,
-                                    [line.id]: e.target.value,
-                                  }))
-                                }
-                                className="ml-auto h-8 w-20 text-right"
-                              />
+                              isPharmacist ? (
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  max={line.dispatched_qty}
+                                  value={receiveQtys[line.id] ?? String(line.dispatched_qty)}
+                                  onChange={(e) =>
+                                    setReceiveQtys((prev) => ({
+                                      ...prev,
+                                      [line.id]: e.target.value,
+                                    }))
+                                  }
+                                  className="ml-auto h-8 w-20 text-right"
+                                />
+                              ) : (
+                                <span className="text-xs text-slate-400">Pending</span>
+                              )
                             ) : (
                               <span className="font-semibold text-emerald-700">
                                 {line.received_qty}
@@ -1293,7 +1508,7 @@ export function WarehouseTab({
 
                         {canConfigureDispatch && mode === "manual" && (
                           <tr className="bg-slate-50/70">
-                            <td colSpan={6} className="px-4 py-2.5">
+                            <td colSpan={7} className="px-4 py-2.5">
                               {availBatches.length === 0 ? (
                                 <p className="text-xs text-amber-700">
                                   No non-expired batches available in Indent for this medicine.
@@ -1301,9 +1516,10 @@ export function WarehouseTab({
                               ) : (
                                 <div className="space-y-1.5">
                                   <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                                    <span>Select Warehouse Batches ({line.item_name})</span>
-                                    <span className="text-blue-700">
+                                    <span>Select Indent Batches ({line.item_name})</span>
+                                    <span className={overRequestedBy > 0 ? "text-amber-700" : "text-blue-700"}>
                                       Picked: {manualTotal} / Req: {line.requested_qty}
+                                      {overRequestedBy > 0 ? ` (+${overRequestedBy} extra)` : ""}
                                     </span>
                                   </div>
                                   <div className="grid gap-2 sm:grid-cols-2">
@@ -1357,17 +1573,43 @@ export function WarehouseTab({
 
             {(viewing.status === "requested" || viewing.status === "in_transit") && (
               <div className="space-y-3 border-t pt-3">
+                {viewing.status === "requested" &&
+                  isAdmin &&
+                  (() => {
+                    const overItems = viewing.items
+                      .map((line) => ({
+                        line,
+                        qty: getConfiguredDispatchQty(line.item_id),
+                      }))
+                      .filter(({ line, qty }) => qty > line.requested_qty);
+
+                    if (overItems.length === 0) return null;
+                    return (
+                      <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                        <strong>Warning:</strong> Dispatch quantity exceeds requested quantity for{" "}
+                        {overItems
+                          .map(
+                            ({ line, qty }) =>
+                              `${line.item_name} (sending ${qty} ${line.unit}, requested ${line.requested_qty})`
+                          )
+                          .join("; ")}
+                        . You can still dispatch if intentional.
+                      </div>
+                    );
+                  })()}
                 <Input
                   value={actionNotes}
                   onChange={(e) => setActionNotes(e.target.value)}
                   placeholder={
                     viewing.status === "requested"
                       ? "Optional dispatch note..."
-                      : "Optional arrival / shortage note..."
+                      : isPharmacist
+                      ? "Optional arrival / shortage note..."
+                      : "Optional recall note..."
                   }
                 />
 
-                <div className="flex flex-wrap justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     {(viewing.status === "requested" ||
                       (viewing.status === "in_transit" && isAdmin)) && (
@@ -1386,7 +1628,7 @@ export function WarehouseTab({
                     )}
                   </div>
 
-                  <div className="flex gap-2">
+                  <div className="flex items-center gap-2">
                     {viewing.status === "requested" && isAdmin && (
                       <Button
                         type="button"
@@ -1398,7 +1640,7 @@ export function WarehouseTab({
                         {actionBusy ? "Dispatching..." : "Dispatch (Mark In Transit)"}
                       </Button>
                     )}
-                    {viewing.status === "in_transit" && (
+                    {viewing.status === "in_transit" && isPharmacist && (
                       <Button
                         type="button"
                         size="sm"
@@ -1408,6 +1650,11 @@ export function WarehouseTab({
                         <CheckCircle2 className="h-4 w-4" />
                         {actionBusy ? "Confirming..." : "Confirm Arrived"}
                       </Button>
+                    )}
+                    {viewing.status === "in_transit" && !isPharmacist && (
+                      <span className="text-xs font-medium text-slate-500">
+                        Awaiting Pharmacist to confirm arrival
+                      </span>
                     )}
                   </div>
                 </div>
