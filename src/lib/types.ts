@@ -319,6 +319,13 @@ export interface POItem {
   line_total: string;
 }
 
+export interface VendorLastPrice {
+  unit_cost: string;
+  source: "grn" | "po";
+  reference: string;
+  recorded_date: string;
+}
+
 export interface PurchaseOrder {
   id: number;
   po_number: string;

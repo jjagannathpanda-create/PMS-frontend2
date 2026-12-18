@@ -31,6 +31,7 @@ import type {
   PurchaseRequisition,
   User,
   Vendor,
+  VendorLastPrice,
 } from "@/lib/types";
 import { AppShell } from "@/components/app-shell";
 import { Badge } from "@/components/ui/badge";
@@ -38,6 +39,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
+
+interface DraftPOLine {
+  item_id: string;
+  ordered_qty: string;
+  expected_unit_cost: string;
+  is_auto_price?: boolean;
+}
 
 function poStatusVariant(status: PurchaseOrderStatus) {
   if (status === "completed") return "default" as const;
@@ -83,9 +91,10 @@ export function PurchaseOrdersView({
   const [statusVal, setStatusVal] =
     React.useState<PurchaseOrderStatus>("draft");
   const [notes, setNotes] = React.useState("");
-  const [lines, setLines] = React.useState<
-    Array<{ item_id: string; ordered_qty: string; expected_unit_cost: string }>
-  >([]);
+  const [lines, setLines] = React.useState<DraftPOLine[]>([]);
+  const [lastPrices, setLastPrices] = React.useState<
+    Record<string, VendorLastPrice>
+  >({});
   const [formError, setFormError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
 
@@ -123,6 +132,49 @@ export function PurchaseOrdersView({
     }
   }, [query, statusFilter]);
 
+  React.useEffect(() => {
+    if (!modalOpen || !vendorId || !isAdmin) {
+      if (!vendorId) setLastPrices({});
+      return;
+    }
+    let cancelled = false;
+    apiFetch<Record<string, VendorLastPrice>>(
+      `/purchase-orders/last-prices?vendor_id=${vendorId}`
+    )
+      .then((priceMap) => {
+        if (cancelled) return;
+        setLastPrices(priceMap);
+        if (!editing) {
+          setLines((prev) =>
+            prev.map((l) => {
+              const canOverwrite =
+                l.is_auto_price ||
+                l.expected_unit_cost === "0" ||
+                l.expected_unit_cost === "";
+              if (!canOverwrite) return l;
+              const match = priceMap[l.item_id];
+              if (match) {
+                return {
+                  ...l,
+                  expected_unit_cost: match.unit_cost,
+                  is_auto_price: true,
+                };
+              }
+              return l.is_auto_price
+                ? { ...l, expected_unit_cost: "0", is_auto_price: false }
+                : l;
+            })
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLastPrices({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [modalOpen, vendorId, editing, isAdmin]);
+
   const applyPrToForm = React.useCallback(
     (
       pr: PurchaseRequisition,
@@ -141,6 +193,7 @@ export function PurchaseOrdersView({
           item_id: String(l.item_id),
           ordered_qty: String(l.requested_qty),
           expected_unit_cost: "0",
+          is_auto_price: true,
         }))
       );
       setModalOpen(true);
@@ -162,6 +215,7 @@ export function PurchaseOrdersView({
 
   function openCreate() {
     const activeVendors = vendors.filter((v) => v.is_active);
+    const defaultItemId = items[0] ? String(items[0].id) : "";
     setEditing(null);
     setFormError(null);
     setVendorId(activeVendors[0] ? String(activeVendors[0].id) : "");
@@ -171,9 +225,10 @@ export function PurchaseOrdersView({
     setNotes("");
     setLines([
       {
-        item_id: items[0] ? String(items[0].id) : "",
+        item_id: defaultItemId,
         ordered_qty: "50",
         expected_unit_cost: "0",
+        is_auto_price: true,
       },
     ]);
     setModalOpen(true);
@@ -192,6 +247,7 @@ export function PurchaseOrdersView({
         item_id: String(l.item_id),
         ordered_qty: String(l.ordered_qty),
         expected_unit_cost: String(l.expected_unit_cost),
+        is_auto_price: false,
       }))
     );
     setModalOpen(true);
@@ -205,11 +261,15 @@ export function PurchaseOrdersView({
     if (found.needed_by) setExpectedDate(found.needed_by);
     setNotes(`From ${found.pr_number}${found.notes ? ` — ${found.notes}` : ""}`);
     setLines(
-      found.items.map((l) => ({
-        item_id: String(l.item_id),
-        ordered_qty: String(l.requested_qty),
-        expected_unit_cost: "0",
-      }))
+      found.items.map((l) => {
+        const match = lastPrices[String(l.item_id)];
+        return {
+          item_id: String(l.item_id),
+          ordered_qty: String(l.requested_qty),
+          expected_unit_cost: match ? match.unit_cost : "0",
+          is_auto_price: true,
+        };
+      })
     );
   }
 
@@ -807,14 +867,19 @@ export function PurchaseOrdersView({
                   size="sm"
                   variant="outline"
                   onClick={() =>
-                    setLines((prev) => [
-                      ...prev,
-                      {
-                        item_id: items[0] ? String(items[0].id) : "",
-                        ordered_qty: "50",
-                        expected_unit_cost: "0",
-                      },
-                    ])
+                    setLines((prev) => {
+                      const defaultItemId = items[0] ? String(items[0].id) : "";
+                      const match = defaultItemId ? lastPrices[defaultItemId] : undefined;
+                      return [
+                        ...prev,
+                        {
+                          item_id: defaultItemId,
+                          ordered_qty: "50",
+                          expected_unit_cost: match ? match.unit_cost : "0",
+                          is_auto_price: true,
+                        },
+                      ];
+                    })
                   }
                 >
                   <Plus className="h-3.5 w-3.5" />
@@ -829,21 +894,45 @@ export function PurchaseOrdersView({
               </div>
               {lines.map((line, idx) => {
                 const selected = items.find((i) => String(i.id) === line.item_id);
+                const lastPrice = line.item_id ? lastPrices[line.item_id] : undefined;
                 return (
                   <div
                     key={idx}
-                    className="grid gap-2 sm:grid-cols-12 items-center"
+                    className="grid gap-2 sm:grid-cols-12 items-start"
                   >
                     <select
                       className="sm:col-span-5 h-10 rounded-md border border-slate-300 bg-white px-3 text-sm"
                       value={line.item_id}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const nextItemId = e.target.value;
+                        const match = nextItemId ? lastPrices[nextItemId] : undefined;
                         setLines((prev) =>
-                          prev.map((l, i) =>
-                            i === idx ? { ...l, item_id: e.target.value } : l
-                          )
-                        )
-                      }
+                          prev.map((l, i) => {
+                            if (i !== idx) return l;
+                            const canSuggest =
+                              l.is_auto_price ||
+                              l.expected_unit_cost === "0" ||
+                              l.expected_unit_cost === "";
+                            if (canSuggest && match) {
+                              return {
+                                ...l,
+                                item_id: nextItemId,
+                                expected_unit_cost: match.unit_cost,
+                                is_auto_price: true,
+                              };
+                            }
+                            if (l.is_auto_price) {
+                              return {
+                                ...l,
+                                item_id: nextItemId,
+                                expected_unit_cost: "0",
+                                is_auto_price: false,
+                              };
+                            }
+                            return { ...l, item_id: nextItemId };
+                          })
+                        );
+                      }}
                       required
                     >
                       <option value="">Select medicine...</option>
@@ -872,31 +961,49 @@ export function PurchaseOrdersView({
                         {selected?.unit ?? "Unit"}
                       </span>
                     </div>
-                    <div className="sm:col-span-3 flex items-center gap-1.5">
-                      <span className="text-xs font-semibold text-slate-500">₹</span>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={line.expected_unit_cost}
-                        onChange={(e) =>
-                          setLines((prev) =>
-                            prev.map((l, i) =>
-                              i === idx
-                                ? { ...l, expected_unit_cost: e.target.value }
-                                : l
+                    <div className="sm:col-span-3 space-y-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-slate-500">₹</span>
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={line.expected_unit_cost}
+                          onChange={(e) =>
+                            setLines((prev) =>
+                              prev.map((l, i) =>
+                                i === idx
+                                  ? {
+                                      ...l,
+                                      expected_unit_cost: e.target.value,
+                                      is_auto_price: false,
+                                    }
+                                  : l
+                              )
                             )
-                          )
-                        }
-                        placeholder="Price (₹)"
-                        required
-                      />
+                          }
+                          placeholder="Price (₹)"
+                          required
+                        />
+                      </div>
+                      {lastPrice && (
+                        <p
+                          className={`text-[11px] pl-4 ${
+                            line.is_auto_price
+                              ? "font-medium text-emerald-700"
+                              : "text-slate-500"
+                          }`}
+                        >
+                          {line.is_auto_price ? "Auto-filled" : "Last"}: ₹
+                          {Number(lastPrice.unit_cost).toFixed(2)} ({lastPrice.reference})
+                        </p>
+                      )}
                     </div>
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
-                      className="sm:col-span-1 text-red-600"
+                      className="sm:col-span-1 text-red-600 mt-0.5"
                       disabled={lines.length === 1}
                       onClick={() =>
                         setLines((prev) => prev.filter((_, i) => i !== idx))
