@@ -319,7 +319,7 @@ export function PosView({ user }: { user: User }) {
                           {line.item.name}
                         </p>
                         <p className="text-xs text-slate-500">
-                          {formatCurrency(line.item.sale_price)} +{" "}
+                          {formatCurrency(line.item.sale_price)} / {line.item.unit} +{" "}
                           {Number(line.item.tax_percent).toFixed(0)}% tax
                         </p>
                       </div>
@@ -360,6 +360,9 @@ export function PosView({ user }: { user: User }) {
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </Button>
+                        <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-700 whitespace-nowrap">
+                          {line.item.unit}
+                        </span>
                         <Button
                           type="button"
                           variant="ghost"
